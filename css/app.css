@@ -535,3 +535,12 @@ body { padding-top: env(safe-area-inset-top, 0px); }
 html.artifact body { padding-top: 0; } /* bản xem trước đã được trang chứa nó chừa sẵn vùng này */
 .topbar { position: static; transition: none; }
 html.edge-light body::before { background: var(--bg); }
+
+/* camera: nút hướng ảnh; trình xem ảnh: nút xoay */
+.cam-chip {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 99px; border: 1px solid rgba(255,255,255,.35);
+  background: rgba(0,0,0,.35); color: #fff; font-size: 12.5px; font-weight: 600;
+}
+.cam-chip svg { width: 16px; height: 16px; }
+.cam-chip.on { background: var(--sun); color: var(--sun-ink); border-color: var(--sun); }
+.viewer-bar.bottom { justify-content: space-between; }

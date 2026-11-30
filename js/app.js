@@ -43,6 +43,7 @@
     dup: sv('<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16V4a2 2 0 0 1 2-2h10"/>'),
     up: sv('<path d="M12 19V5M5 12l7-7 7 7"/>'),
     bolt: sv('<path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>'),
+    rot: sv('<path d="M21 2v6h-6"/><path d="M21 13a9 9 0 1 1-3-7.7L21 8"/>'),
     mic: sv('<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/>'),
     sun: sv('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>')
   };
@@ -173,6 +174,11 @@
     get(name, id) { return this.db ? this.req(name, 'readonly', (s) => s.get(id)) : Promise.resolve(this.mem[name].get(id)); },
     put(name, obj) { if (!this.db) { this.mem[name].set(obj.id, JSON.parse(JSON.stringify(obj))); return Promise.resolve(); } return this.req(name, 'readwrite', (s) => s.put(obj)); },
     del(name, id) { if (!this.db) { this.mem[name].delete(id); return Promise.resolve(); } return this.req(name, 'readwrite', (s) => s.delete(id)); },
+    // Chỉ lấy mã ảnh, không nạp dữ liệu ảnh vào bộ nhớ (dùng để đếm và xóa nhanh).
+    photoKeys(inspId) {
+      if (!this.db) return Promise.resolve([...this.mem.photos.values()].filter((p) => p.insp === inspId).map((p) => p.id));
+      return this.req('photos', 'readonly', (s) => s.index('insp').getAllKeys(inspId));
+    },
     photosOf(inspId) {
       if (!this.db) return Promise.resolve([...this.mem.photos.values()].filter((p) => p.insp === inspId));
       return this.req('photos', 'readonly', (s) => s.index('insp').getAll(inspId));
@@ -523,7 +529,7 @@
         <p class="muted small" style="margin:0">Bảo trì quý: ${PM.countTasks()} đầu việc theo ${PM.kinds.length} loại thiết bị, nhân ra cho từng thiết bị của dự án. Bàn giao / audit: ${CL.sections.reduce((a, sc) => a + sc.items.filter((i) => !i.x).length, 0)} hạng mục theo form đánh giá chất lượng công trình.</p>
       </section>
       ${!store.db ? '<p class="note-box">Trình duyệt đang chặn bộ nhớ lưu trữ. Dữ liệu chỉ tồn tại tới khi đóng trang – hãy xuất file sao lưu.</p>' : ''}
-      <p class="muted small" style="text-align:center">Dữ liệu chỉ lưu trên điện thoại này. Xuất file sao lưu (.json) để chuyển máy hoặc lưu trữ.</p>
+      <p class="muted small" style="text-align:center">Máy sắp đầy? <button class="link" data-act="storage">Giải phóng bộ nhớ</button></p>
       ${S.sel ? '<div style="height:84px"></div>' : ''}
     </main>`;
   }
@@ -685,6 +691,7 @@
         ${st === 'nok' ? `<div class="two"><div class="field"><label for="rp-${c}">Trách nhiệm xử lý</label><input class="inp" id="rp-${c}" data-f="resp" data-c="${c}" value="${esc(r.resp || '')}" placeholder="EPC / CĐT / O&M"></div>
           <div class="field"><label for="du-${c}">Hạn khắc phục</label><input class="inp" type="date" id="du-${c}" data-f="due" data-c="${c}" value="${esc(r.due || '')}"></div></div>` : ''}
         ${nph ? `<div class="photos">${photosHTML(c, r.ph)}</div>` : ''}
+        ${nph && r.ph.some((id) => !photoCache.has(id)) ? `<p class="muted small" style="margin:0">${r.ph.filter((id) => !photoCache.has(id)).length} ảnh của hạng mục này đang ở trên Lark, chưa có trên máy.</p>` : ''}
         <div class="photo-add">
           <button class="btn" data-act="cam-open" data-c="${c}">${I.cam} Chụp ảnh</button>
           <label class="btn">${I.img} Chọn từ máy<input type="file" accept="image/*" multiple data-photo="${c}" data-src="lib"></label>
@@ -1082,6 +1089,10 @@
   }
   let pdfOut = null;
   async function exportPDF() {
+    if (missingPhotos(cur) && feat('pull') && larkReady() && navigator.onLine !== false) {
+      openModal(`<h2>Đang tải ảnh từ Lark…</h2><p class="muted small" style="margin:0">${missingPhotos(cur)} ảnh của công việc này không còn trên máy. Tải về xong sẽ tạo PDF.</p>`);
+      await fetchPhotos(cur, true);
+    }
     openModal('<h2>Đang tạo PDF…</h2><p class="muted small" style="margin:0">Biên bản nhiều ảnh có thể mất vài giây. Vui lòng không tắt màn hình.</p>');
     try {
       await flush();
@@ -1321,7 +1332,36 @@
   }
 
   /* ----- camera trong ứng dụng: chụp liên tục, chuyển hạng mục, chấm kết quả ngay trên camera ----- */
-  const cam = { stream: null, items: [], idx: 0, queue: Promise.resolve(), pending: 0, torch: false };
+  const cam = { stream: null, items: [], idx: 0, queue: Promise.resolve(), pending: 0, torch: false, tilt: 0, manual: null, sensor: false };
+  // Ứng dụng hiển thị dọc, nhưng người chụp hay xoay ngang điện thoại: đọc cảm biến nghiêng để xoay ảnh về đúng chiều.
+  // tilt = số độ cần xoay ảnh theo chiều kim đồng hồ (0, 90, 180, 270). Giữ hướng cũ khi máy nằm gần ngang mặt đất.
+  function onTilt(e) {
+    if (e.beta == null || e.gamma == null) return;
+    cam.sensor = true;
+    const g = e.gamma, bAbs = Math.abs(e.beta), b = bAbs > 90 ? 180 - bAbs : bAbs;
+    let t = cam.tilt;
+    if (Math.abs(g) > 35 && Math.abs(g) > b + 12) t = g < 0 ? 270 : 90;      // cầm ngang: đầu máy quay sang trái → xoay ngược 90°, sang phải → xoay thuận 90°
+    else if (b > 35 && b > Math.abs(g) + 12) t = e.beta < 0 ? 180 : 0;        // cầm dọc (hoặc lộn ngược)
+    if (t !== cam.tilt) { cam.tilt = t; camOrientChip(); }
+  }
+  async function tiltStart() {
+    cam.tilt = 0; cam.manual = null;
+    window.removeEventListener('deviceorientation', onTilt);
+    window.addEventListener('deviceorientation', onTilt); // không có quyền / không có cảm biến thì đơn giản là không có sự kiện nào
+    try {
+      const D = window.DeviceOrientationEvent;
+      if (D && typeof D.requestPermission === 'function') await D.requestPermission(); // iPhone hỏi quyền "Chuyển động & Hướng" một lần
+    } catch (e) { /* bị từ chối: dùng nút xoay tay */ }
+  }
+  function tiltStop() { window.removeEventListener('deviceorientation', onTilt); }
+  // Màn hình đang hiển thị ngang thì khung hình đã đúng chiều, không xoay thêm.
+  const camRotation = () => (cam.manual !== null ? cam.manual : window.innerWidth > window.innerHeight ? 0 : cam.tilt);
+  function camOrientChip() {
+    const el = document.getElementById('cam-rot'); if (!el) return;
+    const r = camRotation();
+    el.querySelector('span').textContent = (cam.manual !== null ? 'Xoay tay: ' : 'Tự xoay: ') + ({ 0: 'dọc', 90: 'ngang', 180: 'lộn ngược', 270: 'ngang' }[r]);
+    el.classList.toggle('on', cam.manual !== null);
+  }
   const camSupported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !ARTIFACT;
   function openCamera(c) {
     if (!camSupported()) { const f = document.getElementById('capin-' + c); if (f) f.click(); return; }
@@ -1346,10 +1386,11 @@
         </div>
         <div class="cam-ctl2">
           <button class="cam-ic" id="cam-torch" data-act="cam-torch" aria-label="Đèn" hidden>${I.sun}</button>
+          <button class="cam-chip" id="cam-rot" data-act="cam-rot" aria-label="Hướng ảnh">${I.rot}<span>Tự xoay: dọc</span></button>
           <button class="btn sun" data-act="cam-close">Xong</button>
         </div>
       </div></div>`;
-    camRender(); camGeoChip(); geoStart(); camStart();
+    camRender(); camGeoChip(); geoStart(); camStart(); tiltStart().then(camOrientChip);
   }
   async function camStart() {
     const msg = document.getElementById('cam-msg');
@@ -1372,6 +1413,7 @@
   }
   function camStopStream() { if (cam.stream) { cam.stream.getTracks().forEach((t) => t.stop()); cam.stream = null; } cam.torch = false; }
   function closeCamera() {
+    tiltStop();
     camStopStream();
     const it = cam.items[cam.idx];
     $modal.innerHTML = '';
@@ -1403,8 +1445,11 @@
     const v = document.getElementById('cam-video');
     if (!v || !v.videoWidth || !cam.stream) return;
     const it = cam.items[cam.idx]; const c = it.c;
-    const fc = document.createElement('canvas'); fc.width = v.videoWidth; fc.height = v.videoHeight;
-    fc.getContext('2d').drawImage(v, 0, 0);
+    // Xoay khung hình về đúng chiều cầm máy trước khi đóng dấu và lưu.
+    const rot = camRotation(); const swap = rot === 90 || rot === 270;
+    const fc = document.createElement('canvas'); fc.width = swap ? v.videoHeight : v.videoWidth; fc.height = swap ? v.videoWidth : v.videoHeight;
+    const fx = fc.getContext('2d');
+    fx.translate(fc.width / 2, fc.height / 2); fx.rotate(rot * Math.PI / 180); fx.drawImage(v, -v.videoWidth / 2, -v.videoHeight / 2);
     const fl = document.getElementById('cam-flash'); if (fl) { fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go'); }
     try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) { /* ignore */ }
     const loc = freshFix(); const label = photoLabel(c);
@@ -1425,7 +1470,23 @@
     $modal.innerHTML = `<div class="viewer" role="dialog" aria-label="Ảnh">
       <div class="viewer-bar"><span class="small">${esc(c)} · ${esc(it ? it.t : '')}</span><button class="btn" data-act="close">${I.x}</button></div>
       <img src="${photoCache.get(id)}" alt="">
-      <div class="viewer-bar bottom"><span></span><button class="btn danger" data-act="ph-del" data-c="${c}" data-id="${id}">${I.trash} Xóa ảnh</button></div></div>`;
+      <div class="viewer-bar bottom"><button class="btn" data-act="ph-rot" data-c="${c}" data-id="${id}">${I.rot} Xoay 90°</button><button class="btn danger" data-act="ph-del" data-c="${c}" data-id="${id}">${I.trash} Xóa ảnh</button></div></div>`;
+  }
+  // Xoay ảnh đã chụp 90° theo chiều kim đồng hồ. Ảnh xoay xong là một ảnh mới (để lần đồng bộ sau thay ảnh cũ trên Lark).
+  async function rotatePhoto(c, id) {
+    const src = photoCache.get(id); if (!src) return;
+    const img = await loadImage(src);
+    const cv = document.createElement('canvas'); cv.width = img.naturalHeight; cv.height = img.naturalWidth;
+    const ctx = cv.getContext('2d'); ctx.translate(cv.width, 0); ctx.rotate(Math.PI / 2); ctx.drawImage(img, 0, 0);
+    const data = cv.toDataURL('image/jpeg', 0.85); const thumb = thumbOf(cv, cv.width, cv.height);
+    cv.width = cv.height = 0;
+    const nid = uid(); const geoOld = photoGeo.get(id);
+    await store.put('photos', { id: nid, insp: cur.id, code: c, data, thumb, geo: geoOld, ts: Date.now() });
+    photoCache.set(nid, data); thumbCache.set(nid, thumb); if (geoOld) photoGeo.set(nid, geoOld);
+    const r = RP(c); r.ph = (r.ph || []).map((x) => (x === id ? nid : x)); r.dx = (r.dx || []).concat(id);
+    await store.del('photos', id); photoCache.delete(id); thumbCache.delete(id);
+    touch(); viewPhoto(c, nid);
+    if (S.view === 'insp' && S.tab === 'punch') render(false); else refreshItem(c);
   }
 
   /* ---------------- đồng bộ Lark Base (qua máy chủ cầu nối) ---------------- */
@@ -1467,8 +1528,9 @@
     else if (navigator.onLine === false) { txt = 'Lark: đang offline – sẽ đồng bộ khi có mạng'; cls = 'warn'; }
     else {
       const at = cur && cur.lark && cur.lark.at;
-      txt = (at ? `Lark: đã đồng bộ lúc ${fmtDT(at).slice(-5)}` : 'Lark: chưa đồng bộ biên bản này') + (sync.dl ? ` · đang tải ${sync.dl} ảnh từ Lark` : '');
-      btn = '<button class="btn" data-act="lark-sync">Đồng bộ ngay</button>';
+      const miss = cur && !sync.dl ? missingPhotos(cur) : 0;
+      txt = (at ? `Lark: đã đồng bộ lúc ${fmtDT(at).slice(-5)}` : 'Lark: chưa đồng bộ biên bản này') + (sync.dl ? ` · đang tải ${sync.dl} ảnh từ Lark` : miss ? ` · ${miss} ảnh chỉ còn trên Lark` : '');
+      btn = (miss ? '<button class="btn" data-act="photos-back">Tải ảnh về</button>' : '') + '<button class="btn" data-act="lark-sync">Đồng bộ ngay</button>';
     }
     return `<div class="sync-bar ${cls}" id="sync-bar"><span>${esc(txt)}</span>${btn}</div>`;
   }
@@ -1547,7 +1609,7 @@
     let doc = cur && cur.id === row.id ? cur : await store.get('insp', row.id);
     if (doc) await dropPhotos(mergeInto(doc, remote.insp, row.ver));
     else {
-      doc = remote.insp;
+      doc = remote.insp; delete doc.slim;
       for (const r of Object.values(doc.res || {})) delete r.au;
       doc.lark = doc.lark && doc.lark.v === 2 ? doc.lark : { v: 2, rec: row.rec || '', items: {} };
       doc.lark.stV = row.ver; doc.lark.stH = stateSig(doc);
@@ -1569,30 +1631,80 @@
     return true;
   }
   // Tải về các ảnh máy khác đã chụp (đang có trên Base) mà máy này chưa có.
-  let dlBusy = false;
-  async function fetchPhotos(doc) {
-    if (dlBusy || !feat('pull') || !larkReady() || navigator.onLine === false) return;
-    dlBusy = true;
-    try {
-      const have = new Set((await store.photosOf(doc.id)).map((p) => p.id));
-      const items = (doc.lark && doc.lark.items) || {}; const todo = [];
-      for (const [c, r] of Object.entries(doc.res || {})) for (const id of r.ph || []) { const tok = ((items[c] || {}).ph || {})[id]; if (tok && !have.has(id)) todo.push({ c, id, tok }); }
-      sync.dl = todo.length; if (todo.length) setSync(sync.state);
-      const where = isPM(doc) ? 'dev&p=' + encodeURIComponent(periodKey(doc.info)) : 'insp';
-      for (const q of todo) {
-        if (navigator.onLine === false) break;
-        const d = await larkApi(`/api/media?t=${where}&token=${encodeURIComponent(q.tok)}`);
-        const rec = { id: q.id, insp: doc.id, code: q.c, data: `data:${/^image\//.test(d.mime || '') ? d.mime : 'image/jpeg'};base64,${d.data}`, ts: Date.now() };
-        await store.put('photos', rec);
-        sync.dl--; setSync(sync.state);
-        if (cur && cur.id === doc.id) {
-          photoCache.set(q.id, rec.data);
-          const el = document.getElementById('it-' + q.c);
-          if (el && !(document.activeElement && el.contains(document.activeElement))) refreshItem(q.c);
-          await fillThumbs(doc.id, [rec]);
-        }
-      }
-    } catch (e) { /* thử lại ở lần đồng bộ sau */ } finally { dlBusy = false; sync.dl = 0; setSync(sync.state); }
+  // Chạy song song 4 luồng. Công việc đã "gỡ ảnh khỏi máy" (doc.slim) thì chỉ tải khi được yêu cầu (force).
+  let dlRun = null;
+  const missingPhotos = (doc) => {
+    const items = (doc.lark && doc.lark.items) || {}; let n = 0;
+    for (const [c, r] of Object.entries(doc.res || {})) for (const id of r.ph || []) if (!photoCache.has(id) && ((items[c] || {}).ph || {})[id]) n++;
+    return n;
+  };
+  function fetchPhotos(doc, force) {
+    if (dlRun) return dlRun;
+    if (!feat('pull') || !larkReady() || navigator.onLine === false || (doc.slim && !force)) return Promise.resolve();
+    dlRun = (async () => {
+      try {
+        const have = new Set(await store.photoKeys(doc.id));
+        const items = (doc.lark && doc.lark.items) || {}; const todo = [];
+        for (const [c, r] of Object.entries(doc.res || {})) for (const id of r.ph || []) { const tok = ((items[c] || {}).ph || {})[id]; if (tok && !have.has(id)) todo.push({ c, id, tok }); }
+        sync.dl = todo.length; if (todo.length) setSync(sync.state);
+        const where = isPM(doc) ? 'dev&p=' + encodeURIComponent(periodKey(doc.info)) : 'insp';
+        let qi = 0, fail = false;
+        const worker = async () => {
+          while (qi < todo.length && !fail && navigator.onLine !== false) {
+            const q = todo[qi++];
+            try {
+              const d = await larkApi(`/api/media?t=${where}&token=${encodeURIComponent(q.tok)}`);
+              const rec = { id: q.id, insp: doc.id, code: q.c, data: `data:${/^image\//.test(d.mime || '') ? d.mime : 'image/jpeg'};base64,${d.data}`, ts: Date.now() };
+              await store.put('photos', rec);
+              sync.dl--; setSync(sync.state);
+              if (cur && cur.id === doc.id) {
+                photoCache.set(q.id, rec.data);
+                const el = document.getElementById('it-' + q.c);
+                if (el && !(document.activeElement && el.contains(document.activeElement))) refreshItem(q.c);
+                await fillThumbs(doc.id, [rec]);
+              }
+            } catch (e) { fail = true; } // thử lại ở lần đồng bộ sau
+          }
+        };
+        await Promise.all([worker(), worker(), worker(), worker()]);
+        if (force && !fail && doc.slim) { delete doc.slim; await store.put('insp', doc).catch(() => {}); }
+      } catch (e) { /* thử lại ở lần đồng bộ sau */ } finally { dlRun = null; sync.dl = 0; setSync(sync.state); }
+    })();
+    return dlRun;
+  }
+  /* ---------------- giải phóng bộ nhớ điện thoại ----------------
+   * Ảnh đã nằm trên Lark Base thì gỡ khỏi máy được: kết quả, ghi chú vẫn giữ; cần xem / xuất PDF thì tải ảnh về lại. */
+  async function storageRows() {
+    const out = [];
+    for (const doc of await store.all('insp')) {
+      const keys = await store.photoKeys(doc.id); const L = doc.lark || {};
+      const tok = new Set(Object.values(L.items || {}).flatMap((i) => Object.keys(i.ph || {})));
+      const synced = !!L.at && (!L.upAt || L.at >= L.upAt); // lần đồng bộ trọn vẹn gần nhất diễn ra sau lần tải ảnh lên cuối cùng
+      const free = synced ? keys.filter((k) => tok.has(k)) : [];
+      out.push({ doc, local: keys.length, free, synced });
+    }
+    return out.sort((a, b) => b.local - a.local);
+  }
+  async function storageModal() {
+    openModal('<h2>Bộ nhớ trên máy</h2><p class="muted small" style="margin:0">Đang tính…</p>');
+    let est = null; try { est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; } catch (e) { /* ignore */ }
+    const rows = await storageRows(); const total = rows.reduce((a, r) => a + r.free.length, 0);
+    const mb = (b) => (b / 1048576 >= 1000 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB');
+    openModal(`<h2>Bộ nhớ trên máy</h2>
+      ${est && est.usage ? `<p style="margin:0">Ứng dụng đang dùng khoảng <b>${mb(est.usage)}</b>${est.quota ? ` trên hạn mức ${mb(est.quota)}` : ''}.</p>` : ''}
+      <div class="items nav-list">${rows.map((r) => `<div class="nav-row" style="grid-template-columns:1fr"><span class="item-code">${r.local} ảnh trên máy${r.free.length ? ` · gỡ được ${r.free.length}` : ''}</span><span class="nav-t">${esc(r.doc.info.project || 'Chưa đặt tên')}</span>
+        <span class="muted small">${!larkReady() ? 'Chưa đăng nhập Lark' : !r.local ? 'Không còn ảnh trên máy' : r.synced && r.free.length === r.local ? 'Toàn bộ ảnh đã có trên Lark' : r.synced ? `${r.local - r.free.length} ảnh chưa lên Lark – giữ lại` : 'Chưa đồng bộ xong – giữ lại toàn bộ ảnh'}</span></div>`).join('') || '<p class="muted">Chưa có công việc nào.</p>'}</div>
+      <p class="muted small" style="margin:0">Gỡ ảnh chỉ xóa bản ảnh trên điện thoại của những ảnh đã nằm trên Lark Base. Kết quả, ghi chú, chữ ký vẫn giữ nguyên. Khi cần xem ảnh hoặc xuất PDF, mở công việc và bấm "Tải ảnh về" (cần mạng).</p>
+      <div class="modal-actions"><button class="btn" data-act="close">Đóng</button><button class="btn primary" data-act="free-photos" ${total ? '' : 'disabled'}>Gỡ ${total} ảnh khỏi máy</button></div>`);
+  }
+  async function freePhotos() {
+    const rows = await storageRows(); let n = 0;
+    for (const r of rows) {
+      if (!r.free.length) continue;
+      for (const id of r.free) { await store.del('photos', id); n++; }
+      r.doc.slim = true; await store.put('insp', r.doc);
+    }
+    return n;
   }
   // Danh sách công việc của cả nhóm trên Lark, hiện ở trang chủ.
   async function loadRemote(force) {
@@ -1710,10 +1822,27 @@
         ids.forEach((id, k) => { if (!li.ph[id] && photoCache.has(id)) queue.push({ c: it.c, id, k }); });
       }
       sync.pendingPh = queue.length; setSync('running');
-      for (const q of queue) {
-        const data = cur === insp || !cur ? photoCache.get(q.id) : null; // đã mở biên bản khác thì bộ nhớ ảnh không còn của biên bản này if (!data) { sync.pendingPh--; continue; }
-        const d = await larkApi('/api/upload', { kind: 'image', name: `${q.c}_${q.k + 1}.jpg`, data: data.split(',')[1] });
-        L.items[q.c].ph[q.id] = d.file_token; sync.pendingPh--; setSync('running'); await save();
+      // Tải ảnh lên song song (4 luồng) thay vì từng ảnh một; lưu tiến độ sau mỗi vài ảnh.
+      {
+        let qi = 0, done = 0, fail = null;
+        const worker = async () => {
+          while (qi < queue.length && !fail) {
+            const q = queue[qi++];
+            // đã mở biên bản khác thì bộ nhớ ảnh không còn của biên bản này
+            const data = cur === insp || !cur ? photoCache.get(q.id) : null;
+            if (data) {
+              try {
+                const d = await larkApi('/api/upload', { kind: 'image', name: `${q.c}_${q.k + 1}.jpg`, data: data.split(',')[1] });
+                L.items[q.c].ph[q.id] = d.file_token; L.upAt = Date.now();
+              } catch (e) { fail = e; }
+            }
+            sync.pendingPh--; setSync('running');
+            if (++done % 8 === 0) await save();
+          }
+        };
+        await Promise.all([worker(), worker(), worker(), worker()]);
+        await save();
+        if (fail) throw fail;
       }
       const toksOf = (it) => ((insp.res[it.c] || {}).ph || []).map((id) => L.items[it.c].ph[id]).filter(Boolean);
       // 1b) File dữ liệu đồng bộ (để máy khác tải về làm tiếp): chỉ gửi khi nội dung đổi, tối đa mỗi phút một lần.
@@ -1869,6 +1998,7 @@
       <div class="field"><label for="s-lark">Máy chủ đồng bộ Lark Base</label><input class="inp" id="s-lark" inputmode="url" placeholder="https://lark-bridge.raitek.vn" value="${esc(settings.larkUrl || '')}"></div>
       ${settings.larkUrl ? `<div class="row">${settings.larkToken ? `<span class="grow small">Đã đăng nhập Lark: <b>${esc(settings.larkUser || '')}</b></span><button class="btn" data-act="lark-logout">Đăng xuất</button>` : `<span class="grow small muted">Chưa đăng nhập Lark</span><button class="btn primary" data-act="lark-login">Đăng nhập Lark</button>`}</div>` : ''}
       ${sitesAll().length ? `<div class="field"><label>Hồ sơ thiết bị dự án đã lưu trên máy</label>${sitesAll().map((x, i) => `<div class="row" style="flex-wrap:nowrap"><span class="grow small" style="min-width:0">${esc(x.info.project || 'Chưa đặt tên')} · ${(x.assets || []).length} thiết bị</span><button class="btn danger" style="min-height:36px;flex:none" data-act="site-lib-del" data-v="${i}">Xóa</button></div>`).join('')}</div>` : ''}
+      <button class="btn block" data-act="storage">${I.trash} Bộ nhớ trên máy – gỡ ảnh đã lên Lark</button>
       <p class="muted small" style="margin:0">Bộ checklist ${esc(CL.version)} · bảo trì ${esc(PM.version)}. Cài lên màn hình chính: Safari → Chia sẻ → "Thêm vào MH chính"; Chrome → ⋮ → "Cài đặt ứng dụng".</p>
       <div class="modal-actions"><button class="btn" data-act="close">Đóng</button><button class="btn primary" data-act="save-settings">Lưu</button></div>`);
   }
@@ -2110,6 +2240,14 @@
       case 'export-pdf': exportPDF(); break;
       case 'pdf-lark': larkSavePdf(); break;
       case 'lark-sync': runSync({ force: true }); break;
+      case 'storage': storageModal(); break;
+      case 'free-photos': {
+        b.disabled = true; b.textContent = 'Đang gỡ…';
+        const n = await freePhotos(); toast(`Đã gỡ ${n} ảnh khỏi máy`, 3000); storageModal(); break;
+      }
+      case 'photos-back': b.disabled = true; fetchPhotos(cur, true); break;
+      case 'ph-rot': await rotatePhoto(c, b.dataset.id); break;
+      case 'cam-rot': cam.manual = cam.manual === null ? 90 : cam.manual === 270 ? null : cam.manual + 90; camOrientChip(); break;
       case 'remote-refresh': toast('Đang tải danh sách từ Lark…'); loadRemote(true); break;
       case 'pull': {
         const row = (S.remote || []).find((x) => x.id === b.dataset.id); if (!row) break;
