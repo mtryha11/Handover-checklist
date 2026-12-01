@@ -17,6 +17,7 @@
  *   i    : phần giải thích khi bấm nút "i" – lam (làm gì), cach (cách làm), vi (vì sao quan trọng), luu (lưu ý)
  *   form : dòng tương ứng trên mẫu checklist quý đang ký với chủ đầu tư (A1, B1–B3, C1–C3, D1, E1, F1–F2, G1–G2, H1–H2)
  *   opt  : chỉ áp dụng khi thiết bị có tùy chọn này (vd. 'fan' = tủ có quạt)
+ *   nopt : bỏ đầu việc này khi thiết bị có tùy chọn đó (vd. 'tap' = chỉ có vòi nước, không có bơm)
  *   x    : 1 = đã bỏ
  */
 (function () {
@@ -135,19 +136,27 @@
     },
     {
       k: 'pump', pre: 'PMP', title: 'Hệ thống nước vệ sinh', one: 'Trạm bơm', zone: 'Trạm inverter',
+      opts: { tap: 'Chỉ có đường ống và vòi, lấy nước từ nhà máy (không có bồn, bơm riêng)' },
       tasks: [
-        { n: 1, t: 'Bồn nước, bơm, đường ống, van và vòi trên mái không rò rỉ; chạy thử bơm', p: 2,
+        { n: 1, t: 'Bồn nước, bơm, đường ống, van và vòi trên mái không rò rỉ; chạy thử bơm', nopt: 'tap', p: 2,
           ph: '2 ảnh: 1 cụm bồn và bơm, 1 van hoặc vòi trên mái khi đang có nước.',
           i: { cach: 'Mở van, chạy thử bơm vài phút. Kiểm tra các khớp nối, van trên mái, phao bồn.', vi: 'Ống rò trên mái gây dột xưởng. Bơm hỏng thì không vệ sinh được tấm pin.', luu: 'Khóa van và ngắt bơm sau khi thử.' } },
-        { n: 2, t: 'Tủ điện bơm: MCB, chống sét, đấu nối và vỏ tủ', p: 1,
+        { n: 2, t: 'Tủ điện bơm: MCB, chống sét, đấu nối và vỏ tủ', nopt: 'tap', p: 1,
           ph: '1 ảnh: bên trong tủ điện bơm.',
-          i: { cach: 'Mở tủ, kiểm tra MCB, SPD, đầu dây, dấu hiệu ẩm.', vi: 'Tủ bơm đặt ngoài trời dễ vào nước gây chập.', luu: 'Ngắt MCB trước khi chạm vào đầu dây.' } }
+          i: { cach: 'Mở tủ, kiểm tra MCB, SPD, đầu dây, dấu hiệu ẩm.', vi: 'Tủ bơm đặt ngoài trời dễ vào nước gây chập.', luu: 'Ngắt MCB trước khi chạm vào đầu dây.' } },
+        { n: 3, t: 'Đường ống cấp nước, van chặn và các vòi trên mái: không rò rỉ, giá đỡ ống chắc, van đóng kín sau khi thử', opt: 'tap', p: 2,
+          ph: '2 ảnh: 1 van chặn đầu tuyến, 1 vòi trên mái khi đang mở nước. Có rò rỉ thì chụp thêm cận cảnh từng điểm.',
+          i: { cach: 'Mở van chặn đầu tuyến, đi dọc đường ống và mở lần lượt từng vòi. Xem các khớp nối, giá đỡ ống, vị trí ống xuyên mái.', vi: 'Ống rò trên mái gây dột xưởng. Vòi không có nước thì đợt vệ sinh tấm pin phải dừng.', luu: 'Khóa hết vòi và van chặn sau khi thử. Ghi lại vòi nào yếu nước hoặc không có nước.' } }
       ]
     },
     {
       k: 'ist', pre: 'ST', title: 'Nhà trạm inverter', one: 'Nhà trạm inverter', zone: 'Trạm inverter',
+      opts: { indoor: 'Inverter treo trong nhà xưởng (không có nhà trạm riêng)' },
       tasks: [
-        { n: 1, t: 'Kết cấu trạm: khung thép, mái che, hàng rào lưới, bệ bê tông không rỉ, không dột, bulong chân cột chắc', p: 2,
+        { n: 5, t: 'Khung giá treo inverter và tủ điện: bắt chắc vào kết cấu nhà xưởng, không rỉ, không cong vênh; lối tiếp cận không bị hàng hóa che chắn', opt: 'indoor', p: 2,
+          ph: '2 ảnh: 1 toàn cảnh cụm inverter thấy cả lối tiếp cận, 1 cận cảnh chân khung hoặc điểm bắt vào cột, tường.',
+          i: { cach: 'Quan sát khung thép, bulong bắt vào cột hoặc tường, khoảng trống trước cụm inverter. Lắc nhẹ khung để thử độ chắc.', vi: 'Mỗi inverter nặng gần 90 kg. Khung lỏng có thể rơi vào người và thiết bị bên dưới. Hàng hóa chắn lối làm chậm việc ngắt điện khi có sự cố.', luu: 'Hàng hóa dễ cháy xếp sát inverter thì báo ngay cho nhà máy và ghi vào biên bản.' } },
+        { n: 1, t: 'Kết cấu trạm: khung thép, mái che, hàng rào lưới, bệ bê tông không rỉ, không dột, bulong chân cột chắc', nopt: 'indoor', p: 2,
           ph: '2 ảnh: 1 toàn cảnh trạm từ bên ngoài, 1 cận cảnh chân cột và bệ.',
           i: { cach: 'Đi một vòng quanh trạm. Kiểm tra mái che, máng nước, chân cột, lưới rào.', vi: 'Mái che dột làm nước chảy vào inverter và tủ điện.', luu: 'Ghi vị trí dột theo số inverter gần nhất.' } },
         { n: 2, t: 'Cửa, khóa, biển cảnh báo điện và sơ đồ một sợi tại trạm', p: 2,
@@ -468,7 +477,7 @@
     (site.zones || []).forEach((z, zi) => {
       site.assets.filter((a) => a.z === z).forEach((a) => {
         const K = kindOf(a.k);
-        const items = K.tasks.filter((t) => !t.x && RANK[t.f || 'Q'] <= lim && (!t.opt || (a.opt || []).includes(t.opt)))
+        const items = K.tasks.filter((t) => !t.x && RANK[t.f || 'Q'] <= lim && (!t.opt || (a.opt || []).includes(t.opt)) && (!t.nopt || !(a.opt || []).includes(t.nopt)))
           .map((t) => ({ c: `${a.id}-${String(t.n).padStart(2, '0')}`, t: t.t, i: t.i, ph: t.ph, u: t.u, g: t.g, f: t.f || 'Q', p: t.p || 0, off: t.off, form: t.form || '',
             ms: t.multi === 'str' && a.str && a.str.length ? a.str : null, mh: t.multi === 'str' && !(a.str && a.str.length) ? 1 : 0 }));
         out.push({ id: a.id, title: a.n, sub: a.d, kind: a.k, part: String(zi + 1), partTitle: z, items });
@@ -479,5 +488,5 @@
 
   const countTasks = () => KINDS.reduce((n, K) => n + K.tasks.filter((t) => !t.x).length, 0);
 
-  window.PM = { version: '2026.11-PM2', kinds: KINDS, form: FORM, scopes: SCOPES, freq: FREQ, quickFields: QUICK, kindOf, defaultScope, nextId, parseStr, quick, normalize, build, countTasks };
+  window.PM = { version: '2026.12-PM3', kinds: KINDS, form: FORM, scopes: SCOPES, freq: FREQ, quickFields: QUICK, kindOf, defaultScope, nextId, parseStr, quick, normalize, build, countTasks };
 })();
