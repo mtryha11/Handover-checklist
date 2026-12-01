@@ -41,9 +41,24 @@
       i.onerror = () => res(null); i.src = src;
     });
   }
+  // Thu nhỏ ảnh trước khi nhúng vào PDF. Ảnh gốc dài 1600 px, trong khi trên trang A4 ảnh chỉ rộng 9–18 cm:
+  // nhúng nguyên ảnh gốc làm file nặng gấp nhiều lần mà in ra không nét hơn. max = cạnh dài tối đa (px), q = chất lượng JPEG.
+  async function shrink(src, max, q) {
+    if (!max) return imgDims(src);
+    const img = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+    if (!img) return null;
+    const w0 = img.naturalWidth || 4, h0 = img.naturalHeight || 3, sc = Math.min(1, max / Math.max(w0, h0));
+    const w = Math.max(1, Math.round(w0 * sc)), h = Math.max(1, Math.round(h0 * sc));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
+    const out = cv.toDataURL('image/jpeg', q);
+    cv.width = cv.height = 0; // trả bộ nhớ canvas ngay (iPhone giới hạn chặt)
+    return out.length < src.length ? { src: out, w, h } : { src, w: w0, h: h0 };
+  }
   const fmtOf = (src) => /^data:image\/png/i.test(src) ? 'PNG' : 'JPEG';
 
-  async function build(m) {
+  async function build(m, opt) {
+    const P = (opt && opt.photo) || {};
     await ensureLibs();
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
@@ -92,7 +107,7 @@
     async function photoPages(appxTitle, items) {
       for (let i = 0; i < items.length; i++) {
         const it = items[i];
-        const imgs = []; for (const src of it.photos) { const d = await imgDims(src); if (d) imgs.push(d); }
+        const imgs = []; for (const src of it.photos) { const d = await shrink(src, P.max, P.q); if (d) imgs.push(d); }
         for (let c = 0; c < imgs.length; c += 4) {
           newPage();
           if (i === 0 && c === 0) heading(appxTitle, 0);

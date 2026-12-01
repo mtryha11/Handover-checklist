@@ -1087,6 +1087,8 @@
     });
     return lines.join('\n');
   }
+  // Cỡ ảnh nhúng trong PDF: ảnh gốc 1600 px được thu nhỏ để file nhẹ (ảnh trên máy và trên Lark vẫn là ảnh gốc).
+  const PDF_PHOTO = { small: { max: 800, q: 0.5 }, std: { max: 1100, q: 0.62 }, full: {} };
   let pdfOut = null;
   async function exportPDF() {
     if (missingPhotos(cur) && feat('pull') && larkReady() && navigator.onLine !== false) {
@@ -1097,7 +1099,7 @@
     try {
       await flush();
       if (!window.PVHO_PDF) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'js/pdf.js'; sc.onload = res; sc.onerror = () => rej(new Error('Không tải được bộ tạo PDF')); document.head.appendChild(sc); });
-      const blob = await window.PVHO_PDF.build(reportModel());
+      const blob = await window.PVHO_PDF.build(reportModel(), { photo: PDF_PHOTO[settings.pdfQ] || PDF_PHOTO.std });
       pdfOut = { blob, name: baseName() + '.pdf' };
       const file = new File([blob], pdfOut.name, { type: 'application/pdf' });
       const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
@@ -1990,6 +1992,8 @@
     openModal(`<h2>Cài đặt</h2>
       <div class="field"><label for="s-insp">Người kiểm tra mặc định</label><input class="inp" id="s-insp" value="${esc(settings.inspector)}"></div>
       <div class="field"><label for="s-om">Đơn vị O&M mặc định</label><input class="inp" id="s-om" value="${esc(settings.om)}"></div>
+      <div class="field"><label for="s-pdf">Dung lượng file PDF</label><select class="inp" id="s-pdf">
+        ${[['small', 'Nhẹ nhất – ảnh nhỏ, gửi Zalo / email nhanh'], ['std', 'Cân bằng – ảnh rõ khi in A4'], ['full', 'Ảnh gốc – file nặng nhất']].map(([k, l]) => `<option value="${k}" ${(settings.pdfQ || 'std') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       <div class="field"><label for="s-geo">Vị trí trên ảnh</label><select class="inp" id="s-geo">
         <option value="on" ${geoOn() ? 'selected' : ''}>Gắn tọa độ GPS và bản đồ nhỏ vào góc ảnh</option>
         <option value="off" ${geoOn() ? '' : 'selected'}>Không gắn vị trí</option></select></div>
@@ -2146,6 +2150,7 @@
         settings.om = document.getElementById('s-om').value.trim();
         settings.theme = document.getElementById('s-theme').value;
         settings.geoStamp = document.getElementById('s-geo').value === 'on';
+        settings.pdfQ = document.getElementById('s-pdf').value;
         { const u = document.getElementById('s-lark').value.trim().replace(/\/$/, ''); if (u !== (settings.larkUrl || '')) { settings.larkUrl = u; settings.larkToken = ''; settings.larkUser = ''; } }
         lsSet('pvho-settings', settings); applyTheme(); closeModal(); toast('Đã lưu cài đặt'); break;
       case 'close': closeModal(); break;
